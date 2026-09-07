@@ -165,7 +165,7 @@ let recruiterSetupMode = false;
 let activeSettingsTab = "team";
 let latestInvitationCodeReveal = "";
 let bulkDeleteRunning = false;
-let dateDeleteRunning = false;
+let meetingDeleteRunning = false;
 let photoState = { image: null, zoom: 1, panX: 0, panY: 0, dragging: false, pointerX: 0, pointerY: 0 };
 
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -1058,7 +1058,7 @@ function renderAdminData() {
   const attended=records.filter((record)=>recordMeetingDate(record)===content.meetingDate&&recordAttended(record)).length;
   $("meetingAttendanceCount").textContent=`${attended} ${attended===1?"asistente":"asistentes"}`;
   document.querySelectorAll("[data-delete-all-records]").forEach((button)=>{button.disabled=records.length===0||bulkDeleteRunning;button.title=records.length?"Elimina definitivamente todos los registros, asistencias y pagos":"No hay registros para eliminar";});
-  updateRecordDateDeleteControl();
+  renderMeetingDeleteControl();
   if(scannerRecordId){const record=records.find((item)=>item.id===scannerRecordId);if(record)renderScannerRecord(record);}
 }
 
@@ -1434,30 +1434,39 @@ async function deleteRecord(id) {
   catch(error){console.error(error);showToast("No se pudo eliminar el registro.");}finally{setLoading(false);}
 }
 
-function recordsForDeletionDate(value=$("recordDeleteDate")?.value||"") {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value)?records.filter((record)=>recordRegistrationDate(record)===value):[];
+function recordsForMeetingDeletion(value=$("recordDeleteMeeting")?.value||"") {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value)?records.filter((record)=>recordMeetingDate(record)===value):[];
 }
 
-function updateRecordDateDeleteControl() {
-  const input=$("recordDeleteDate");const button=$("deleteRecordsByDateButton");const summary=$("recordDeleteDateSummary");if(!input||!button||!summary)return;
-  const value=input.value;const matches=recordsForDeletionDate(value);button.disabled=!value||matches.length===0||dateDeleteRunning;button.textContent=matches.length?`Eliminar ${matches.length} ${matches.length===1?"registro":"registros"}`:"Eliminar por fecha";
-  summary.textContent=!value?"Selecciona la fecha exacta en que fueron registrados.":matches.length?`${matches.length} ${matches.length===1?"registro será eliminado":"registros serán eliminados"} de esta fecha.`:"No hay registros creados en la fecha seleccionada.";
+function meetingDeletionSummary(targets=[]) {
+  const attended=targets.filter(recordAttended).length;const absent=targets.length-attended;const paid=targets.filter((record)=>record.registrationSheetPurchased===true).length;const tickets=targets.filter(recordTicketsReceived).length;
+  return {attended,absent,paid,tickets};
 }
 
-async function deleteRecordsByDate() {
-  if(dateDeleteRunning)return;const dateValue=$("recordDeleteDate").value;const targets=recordsForDeletionDate(dateValue);
-  if(!dateValue){showToast("Selecciona primero una fecha de registro.");return;}if(!targets.length){showToast("No hay registros creados en esa fecha.");updateRecordDateDeleteControl();return;}
-  const label=meetingDateLabel(dateValue);const accepted=await confirmDialog(`¿Eliminar ${targets.length} ${targets.length===1?"registro creado":"registros creados"} el ${label}? También se borrarán sus carnés, asistencias, pagos y controles de boletas.`,{title:"Eliminar registros por fecha",acceptText:"Eliminar esta fecha",danger:true});if(!accepted)return;
-  dateDeleteRunning=true;updateRecordDateDeleteControl();setLoading(true,"Eliminando registros de la fecha seleccionada…");let deletedCount=0;
+function renderMeetingDeleteControl() {
+  const select=$("recordDeleteMeeting");const button=$("deleteRecordsByMeetingButton");const summary=$("recordDeleteMeetingSummary");if(!select||!button||!summary)return;
+  const previous=select.value;const values=[...new Set(records.map(recordMeetingDate).filter((value)=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||""))))].sort((a,b)=>b.localeCompare(a));
+  select.innerHTML=`<option value="">Selecciona una reunión</option>${values.map((value)=>`<option value="${escapeHTML(value)}">${escapeHTML(meetingDateLabel(value))}</option>`).join("")}`;select.value=values.includes(previous)?previous:"";
+  const value=select.value;const targets=recordsForMeetingDeletion(value);button.disabled=!value||targets.length===0||meetingDeleteRunning;button.textContent=targets.length?`Eliminar ${targets.length} ${targets.length===1?"registro":"registros"}`:"Eliminar reunión";
+  if(!value){summary.textContent=values.length?"Selecciona la fecha de reunión. Se incluirán quienes asistieron y quienes no asistieron.":"No hay reuniones con registros para depurar.";return;}
+  if(!targets.length){summary.textContent="No hay registros asignados a la reunión seleccionada.";return;}
+  const counts=meetingDeletionSummary(targets);summary.textContent=`${targets.length} ${targets.length===1?"registro":"registros"}: ${counts.attended} ${counts.attended===1?"asistió":"asistieron"} y ${counts.absent} no ${counts.absent===1?"asistió":"asistieron"} · ${counts.paid} ${counts.paid===1?"pago":"pagos"} · ${counts.tickets} con boletas.`;
+}
+
+async function deleteRecordsByMeeting() {
+  if(meetingDeleteRunning)return;const meetingValue=$("recordDeleteMeeting").value;const targets=recordsForMeetingDeletion(meetingValue);
+  if(!meetingValue){showToast("Selecciona primero una fecha de reunión.");return;}if(!targets.length){showToast("No hay registros asignados a esa reunión.");renderMeetingDeleteControl();return;}
+  const label=meetingDateLabel(meetingValue);const counts=meetingDeletionSummary(targets);const accepted=await confirmDialog(`¿Eliminar los ${targets.length} ${targets.length===1?"registro asignado":"registros asignados"} a la reunión del ${label}? Se borrarán ${counts.attended} que ${counts.attended===1?"asistió":"asistieron"} y ${counts.absent} que no ${counts.absent===1?"asistió":"asistieron"}, incluidos sus carnés, pagos y boletas.`,{title:"Eliminar reunión completa",acceptText:"Sí, eliminar esta reunión",danger:true});if(!accepted)return;
+  meetingDeleteRunning=true;renderMeetingDeleteControl();setLoading(true,"Eliminando registros de la reunión seleccionada…");let deletedCount=0;
   try {
     if(IS_DEMO)deletedCount=targets.length;
     else {
       for(let index=0;index<targets.length;index+=400){const group=targets.slice(index,index+400);const batch=db.batch();group.forEach((record)=>batch.delete(db.collection("inscripciones_personal").doc(record.id)));await batch.commit();deletedCount+=group.length;setText("loadingText",`Eliminando registros… ${deletedCount} completados`);}
     }
     const deletedIds=new Set(targets.map((record)=>record.id));records=records.filter((record)=>!deletedIds.has(record.id));if(deletedIds.has(scannerRecordId)){scannerRecordId="";scannerSelectionRecordId="";scannerSelections=new Set();$("scannerResult").innerHTML='<div class="scanner-result-empty"><span aria-hidden="true">⌕</span><h3>Registros eliminados</h3><p>Escanea otro código para continuar.</p></div>';}
-    $("recordDeleteDate").value="";closeModal("recordModal");closeModal("ticketEditModal");renderAdminData();showToast(`${deletedCount} ${deletedCount===1?"registro eliminado":"registros eliminados"} del ${label}.`);
-  } catch(error){console.error(error);renderAdminData();showToast(deletedCount?`Se eliminaron ${deletedCount} registros, pero no fue posible completar el proceso.`:"No fue posible eliminar los registros de esa fecha.");}
-  finally{dateDeleteRunning=false;setLoading(false);renderAdminData();}
+    $("recordDeleteMeeting").value="";closeModal("recordModal");closeModal("ticketEditModal");renderAdminData();showToast(`${deletedCount} ${deletedCount===1?"registro eliminado":"registros eliminados"} de la reunión del ${label}.`);
+  } catch(error){console.error(error);renderAdminData();showToast(deletedCount?`Se eliminaron ${deletedCount} registros, pero no fue posible completar el proceso.`:"No fue posible eliminar los registros de esa reunión.");}
+  finally{meetingDeleteRunning=false;setLoading(false);renderAdminData();}
 }
 
 function openBulkDeleteModal() {
@@ -1668,7 +1677,7 @@ function attachEvents() {
   $("startQrScannerButton").addEventListener("click",startQrScanner);$("stopQrScannerButton").addEventListener("click",()=>{stopQrScanner();setScannerStatus("Cámara detenida.");});$("qrScannerImageInput").addEventListener("change",scanQrImage);
   $("scannerManualForm").addEventListener("submit",async(event)=>{event.preventDefault();stopQrScanner();await findScannerRecord($("scannerManualInput").value);});
   $("recordSearch").addEventListener("input",renderRecords);$("recordMeetingFilter").addEventListener("change",renderRecords);$("advisorFilter").addEventListener("change",renderRecords);$("recordStatusFilter").addEventListener("change",renderRecords);$("paymentSearch").addEventListener("input",renderPaymentTable);$("paymentMeetingFilter").addEventListener("change",renderPayments);$("paymentAdvisorFilter").addEventListener("change",renderPaymentTable);$("paymentStatusFilter").addEventListener("change",renderPaymentTable);$("paymentTicketsFilter").addEventListener("change",renderPaymentTable);$("ticketSearch").addEventListener("input",renderTicketTable);$("ticketMeetingFilter").addEventListener("change",renderTickets);$("ticketAdvisorFilter").addEventListener("change",renderTicketTable);$("ticketProgramFilter").addEventListener("change",renderTicketTable);$("ticketEditForm").addEventListener("submit",saveTicketDetails);$("dateReportForm").addEventListener("submit",(event)=>{event.preventDefault();renderDateReport();});$("reportTodayButton").addEventListener("click",()=>setDateReportRange(1));$("reportWeekButton").addEventListener("click",()=>setDateReportRange(7));$("contentForm").addEventListener("submit",saveContent);$("restoreDefaultContentButton").addEventListener("click",restoreDefaultContent);$("addQuestionButton").addEventListener("click",()=>openQuestionEditor());$("questionType").addEventListener("change",toggleQuestionOptions);$("questionForm").addEventListener("submit",saveQuestion);
-  $("bulkDeletePhrase").addEventListener("input",updateBulkDeleteConfirmation);$("bulkDeleteForm").addEventListener("submit",deleteAllRecords);$("recordDeleteDate").addEventListener("change",updateRecordDateDeleteControl);$("deleteRecordsByDateButton").addEventListener("click",deleteRecordsByDate);
+  $("bulkDeletePhrase").addEventListener("input",updateBulkDeleteConfirmation);$("bulkDeleteForm").addEventListener("submit",deleteAllRecords);$("recordDeleteMeeting").addEventListener("change",renderMeetingDeleteControl);$("deleteRecordsByMeetingButton").addEventListener("click",deleteRecordsByMeeting);
   $("addAdvisorButton").addEventListener("click",()=>openAdvisorEditor());$("advisorForm").addEventListener("submit",saveAdvisor);$("advisorWhatsapp").addEventListener("input",(event)=>{event.target.value=event.target.value.replace(/\D/g,"");});$("addInvitationCodeButton").addEventListener("click",()=>openInvitationCodeEditor());$("invitationCodeForm").addEventListener("submit",saveInvitationCode);$("generateInvitationCodeButton").addEventListener("click",fillGeneratedInvitationCode);$("invitationCodeValue").addEventListener("input",(event)=>{event.target.value=normalizeInvitationCode(event.target.value);});$("copyInvitationCodeButton").addEventListener("click",copyRevealedInvitationCode);
   document.addEventListener("click",(event)=>{
     const close=event.target.closest("[data-close-modal]");if(close)closeModal(close.dataset.closeModal);

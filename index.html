@@ -253,10 +253,10 @@
 
         <section class="admin-panel" data-admin-panel="records" hidden>
           <div class="admin-section-heading"><div><span class="eyebrow green-text">Historial completo</span><h2>Registros de aspirantes</h2><p>Todas las personas que completaron el formulario, sin importar el día ni la reunión asignada.</p></div><div class="heading-actions"><span id="recordCountBadge" class="count-badge">0 registros</span><button class="button button-danger button-compact bulk-delete-trigger" type="button" data-delete-all-records>Eliminar todos los registros</button></div></div>
-          <div class="records-date-delete" role="group" aria-labelledby="recordDeleteDateTitle">
-            <div class="records-date-delete-copy"><strong id="recordDeleteDateTitle">Eliminar registros por fecha</strong><small id="recordDeleteDateSummary">Selecciona la fecha exacta en que fueron registrados.</small></div>
-            <label><span>Fecha de registro</span><input id="recordDeleteDate" type="date" aria-describedby="recordDeleteDateSummary"></label>
-            <button id="deleteRecordsByDateButton" class="button button-danger button-compact" type="button" disabled>Eliminar por fecha</button>
+          <div class="records-date-delete" role="group" aria-labelledby="recordDeleteMeetingTitle">
+            <div class="records-date-delete-copy"><strong id="recordDeleteMeetingTitle">Eliminar una reunión completa</strong><small id="recordDeleteMeetingSummary" aria-live="polite">Selecciona la fecha de reunión. Se incluirán quienes asistieron y quienes no asistieron.</small></div>
+            <label><span>Fecha de la reunión</span><select id="recordDeleteMeeting" aria-describedby="recordDeleteMeetingSummary"><option value="">Selecciona una reunión</option></select></label>
+            <button id="deleteRecordsByMeetingButton" class="button button-danger button-compact" type="button" disabled>Eliminar reunión</button>
           </div>
           <div class="filter-bar records-filter-bar"><label class="search-field"><span>⌕</span><input type="search" id="recordSearch" placeholder="Buscar nombre o documento…"></label><select id="recordMeetingFilter" aria-label="Filtrar registros por reunión"><option value="">Todas las reuniones</option></select><select id="advisorFilter"><option value="">Todos los asesores</option></select><select id="recordStatusFilter" aria-label="Filtrar por estado"><option value="">Todos los estados</option><option value="pending">Pendiente de reunión</option><option value="attended">Asistió, pago pendiente</option><option value="paid">Asistió y pagó</option></select></div>
           <div id="recordsMobile" class="records-mobile"></div>

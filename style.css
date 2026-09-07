@@ -410,8 +410,8 @@ a { color: inherit; }
 .records-date-delete-copy strong { display: block; color: #7f2937; font-size: .76rem; }
 .records-date-delete-copy small { display: block; margin-top: 4px; color: #936b74; font-size: .64rem; line-height: 1.4; }
 .records-date-delete label > span { display: block; margin-bottom: 6px; color: #76565d; font-size: .62rem; font-weight: 800; }
-.records-date-delete input { width: 100%; min-height: 38px; padding: 0 10px; color: var(--ink); border: 1px solid #dfc8cd; border-radius: 10px; outline: 0; background: #fff; font: inherit; font-size: .7rem; }
-.records-date-delete input:focus { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(168,39,58,.09); }
+.records-date-delete input, .records-date-delete select { width: 100%; min-height: 38px; padding: 0 10px; color: var(--ink); border: 1px solid #dfc8cd; border-radius: 10px; outline: 0; background: #fff; font: inherit; font-size: .7rem; }
+.records-date-delete input:focus, .records-date-delete select:focus { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(168,39,58,.09); }
 .records-date-delete .button { justify-self: end; }
 .records-date-delete .button:disabled { cursor: not-allowed; opacity: .42; }
 .search-field { display: flex; flex: 1; gap: 8px; align-items: center; min-width: 0; }
