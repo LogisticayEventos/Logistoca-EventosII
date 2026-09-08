@@ -421,6 +421,14 @@ a { color: inherit; }
 .records-filter-bar select { width: 100%; }
 .count-badge { padding: 8px 12px; color: var(--green-dark); border-radius: 999px; background: var(--green-soft); font-size: .74rem; font-weight: 800; }
 .table-wrap { overflow-x: auto; border: 1px solid #dfe9e4; border-radius: 16px; background: #fff; }
+.list-pagination { display: flex; gap: 16px; align-items: center; justify-content: space-between; margin-top: 13px; padding: 11px 13px; color: #66736d; border: 1px solid #e0e9e5; border-radius: 13px; background: #f9fbfa; font-size: .68rem; }
+.list-pagination[hidden] { display: none; }
+.list-pagination-summary strong { color: #31423a; }
+.list-pagination-controls { display: flex; gap: 9px; align-items: center; }
+.list-pagination-controls > span { min-width: 92px; color: #56645e; text-align: center; font-weight: 750; }
+.list-page-button { min-height: 34px; padding: 0 12px; cursor: pointer; color: var(--green-dark); border: 1px solid #cfe2d9; border-radius: 9px; background: #fff; font: inherit; font-weight: 800; }
+.list-page-button:hover:not(:disabled) { color: #fff; border-color: var(--green); background: var(--green); }
+.list-page-button:disabled { cursor: not-allowed; opacity: .4; }
 .records-table { width: 100%; min-width: 940px; border-collapse: collapse; }
 .records-table th { padding: 13px 14px; text-align: left; color: #7a8882; border-bottom: 1px solid #e5ece8; background: #f8faf9; font-size: .67rem; letter-spacing: .05em; text-transform: uppercase; }
 .records-table td { padding: 13px 14px; color: #43504a; border-bottom: 1px solid #edf1ef; font-size: .76rem; }
@@ -733,6 +741,9 @@ a { color: inherit; }
   .records-mobile { display: grid; gap: 10px; }
   .payment-records-mobile { display: grid; gap: 10px; }
   .ticket-records-mobile { display: grid; gap: 10px; }
+  .list-pagination { align-items: stretch; flex-direction: column; }
+  .list-pagination-summary { text-align: center; }
+  .list-pagination-controls { justify-content: space-between; }
   .mobile-record-card { overflow: hidden; border: 1px solid #dfe9e4; border-radius: 14px; background: #fff; }
   .mobile-record { display: grid; width: 100%; grid-template-columns: 44px minmax(0,1fr) auto; gap: 10px; align-items: center; padding: 12px; cursor: pointer; text-align: left; border: 0; background: #fff; }
   .mobile-record img { width: 44px; height: 55px; object-fit: cover; border-radius: 10px; }

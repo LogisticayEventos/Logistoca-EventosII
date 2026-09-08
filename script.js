@@ -31,6 +31,8 @@ const TEAM_NAME = "Verde";
 const REGISTRATION_FEE = 10000;
 const TICKET_PROFIT_PER_SALE = 5000;
 const BULK_DELETE_PHRASE = "ELIMINAR TODO";
+const ADMIN_PAGE_SIZE = 40;
+const SEARCH_DEBOUNCE_MS = 120;
 const COMPANY_WHATSAPP = "573224343263";
 const TOTAL_STEPS = 4;
 const PAGE_PARAMS = new URLSearchParams(location.search);
@@ -162,10 +164,16 @@ let recruiterContext = null;
 let pendingRecruiterContext = null;
 let currentDeliveryContact = null;
 let recruiterSetupMode = false;
+let activeAdminTab = "dashboard";
 let activeSettingsTab = "team";
 let latestInvitationCodeReveal = "";
 let bulkDeleteRunning = false;
 let meetingDeleteRunning = false;
+let recordPage = 1;
+let paymentPage = 1;
+let ticketPage = 1;
+const recordSearchTextCache = new WeakMap();
+const searchRenderTimers = { records:0, payments:0, tickets:0 };
 let photoState = { image: null, zoom: 1, panX: 0, panY: 0, dragging: false, pointerX: 0, pointerY: 0 };
 
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -177,6 +185,43 @@ function timestampToDate(value) { if (!value) return null; if (typeof value.toDa
 function formatDate(value, withTime = false) { const date = timestampToDate(value); if (!date) return "Pendiente"; return new Intl.DateTimeFormat("es-CO", withTime ? { timeZone:"America/Bogota", dateStyle:"medium", timeStyle:"short" } : { timeZone:"America/Bogota", dateStyle:"medium" }).format(date); }
 function formatMoney(value) { return new Intl.NumberFormat("es-CO",{style:"currency",currency:"COP",maximumFractionDigits:0}).format(Number(value)||0); }
 function createLocalId(prefix="item") { try{return `${prefix}-${crypto.randomUUID()}`;}catch{return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2,9)}`;} }
+
+function recordSearchText(record={}) {
+  const cached=recordSearchTextCache.get(record);if(cached!==undefined)return cached;
+  const recruiter=recruiterContactFromRecord(record);const value=normalizeText([record.firstName,record.lastName,record.document,record.whatsapp,record.phone,record.advisor,recordConvener(record),recruiter?.name,recruiter?.whatsapp].filter(Boolean).join(" ")).replace(/\s+/g," ").trim();
+  recordSearchTextCache.set(record,value);return value;
+}
+
+function paginate(items,page) {
+  const pages=Math.max(1,Math.ceil(items.length/ADMIN_PAGE_SIZE));const current=Math.min(Math.max(1,Number(page)||1),pages);const start=(current-1)*ADMIN_PAGE_SIZE;
+  return {items:items.slice(start,start+ADMIN_PAGE_SIZE),page:current,pages,start};
+}
+
+function renderListPagination(id,target,total,page) {
+  const container=$(id);if(!container)return;
+  if(total<=ADMIN_PAGE_SIZE){container.hidden=true;container.innerHTML="";return;}
+  const pages=Math.max(1,Math.ceil(total/ADMIN_PAGE_SIZE));const current=Math.min(Math.max(1,page),pages);const start=(current-1)*ADMIN_PAGE_SIZE+1;const end=Math.min(total,current*ADMIN_PAGE_SIZE);
+  container.hidden=false;container.innerHTML=`<span class="list-pagination-summary">Mostrando <strong>${start}–${end}</strong> de <strong>${total}</strong></span><span class="list-pagination-controls"><button class="list-page-button" type="button" data-page-target="${target}" data-page-number="${current-1}" ${current===1?"disabled":""}>Anterior</button><span>Página ${current} de ${pages}</span><button class="list-page-button" type="button" data-page-target="${target}" data-page-number="${current+1}" ${current===pages?"disabled":""}>Siguiente</button></span>`;
+}
+
+function usesMobileAdminLists() { return window.matchMedia("(max-width: 760px)").matches; }
+
+function renderRequestedPage(target,page) {
+  if(target==="records"){recordPage=page;renderRecords();}
+  if(target==="payments"){paymentPage=page;renderPaymentTable();}
+  if(target==="tickets"){ticketPage=page;renderTicketTable();}
+}
+
+function scheduleListSearch(target) {
+  clearTimeout(searchRenderTimers[target]);
+  searchRenderTimers[target]=setTimeout(()=>{if(activeAdminTab!==target)return;if(target==="records")recordPage=1;if(target==="payments")paymentPage=1;if(target==="tickets")ticketPage=1;renderRequestedPage(target,1);},SEARCH_DEBOUNCE_MS);
+}
+
+function renderActiveAdminList() {
+  if(activeAdminTab==="records"){renderAdvisorFilter();renderRecords();}
+  if(activeAdminTab==="payments")renderPayments();
+  if(activeAdminTab==="tickets")renderTickets();
+}
 
 function recordMeetingDate(record={}) {
   const stored=String(record.meetingDate||"");if(/^\d{4}-\d{2}-\d{2}$/.test(stored))return stored;
@@ -1054,7 +1099,7 @@ async function openLinkedRecord() {
 }
 
 function renderAdminData() {
-  renderDashboard();renderAdvisorFilter();renderRecords();renderPayments();renderTickets();
+  renderDashboard();renderActiveAdminList();
   const attended=records.filter((record)=>recordMeetingDate(record)===content.meetingDate&&recordAttended(record)).length;
   $("meetingAttendanceCount").textContent=`${attended} ${attended===1?"asistente":"asistentes"}`;
   document.querySelectorAll("[data-delete-all-records]").forEach((button)=>{button.disabled=records.length===0||bulkDeleteRunning;button.title=records.length?"Elimina definitivamente todos los registros, asistencias y pagos":"No hay registros para eliminar";});
@@ -1310,7 +1355,7 @@ function renderDashboard() {
 }
 
 function recordPhoto(record,className="") {
-  const photo=safeImage(record.photoData);if(photo)return`<img class="${className}" src="${photo}" alt="">`;
+  const photo=safeImage(record.photoData);if(photo)return`<img class="${className}" src="${photo}" alt="" loading="lazy" decoding="async">`;
   const initials=`${String(record.firstName||"").charAt(0)}${String(record.lastName||"").charAt(0)}`.toUpperCase();return`<span class="avatar-placeholder ${className}" aria-hidden="true">${escapeHTML(initials||"LE")}</span>`;
 }
 
@@ -1320,11 +1365,12 @@ function renderAdvisorFilter() {
 }
 
 function renderRecords() {
-  const search=normalizeText($("recordSearch").value);const meeting=$("recordMeetingFilter").value;const advisor=$("advisorFilter").value;const status=$("recordStatusFilter").value;
-  filteredRecords=records.filter((record)=>{const recruiter=recruiterContactFromRecord(record);const haystack=normalizeText(`${record.firstName} ${record.lastName} ${record.document} ${record.advisor} ${recruiter?.name||""} ${recruiter?.whatsapp||""}`);const attended=recordAttended(record);const paid=record.registrationSheetPurchased===true;const matchesStatus=!status||(status==="pending"?!attended:status==="attended"?attended&&!paid:paid);return(!search||haystack.includes(search))&&(!meeting||recordMeetingDate(record)===meeting)&&(!advisor||record.advisor===advisor)&&matchesStatus;});
+  const search=normalizeText($("recordSearch").value).replace(/\s+/g," ").trim();const meeting=$("recordMeetingFilter").value;const advisor=$("advisorFilter").value;const status=$("recordStatusFilter").value;
+  filteredRecords=records.filter((record)=>{const attended=recordAttended(record);const paid=record.registrationSheetPurchased===true;const matchesStatus=!status||(status==="pending"?!attended:status==="attended"?attended&&!paid:paid);return(!search||recordSearchText(record).includes(search))&&(!meeting||recordMeetingDate(record)===meeting)&&(!advisor||record.advisor===advisor)&&matchesStatus;});
   $("recordCountBadge").textContent=`${filteredRecords.length} ${filteredRecords.length===1?"registro":"registros"}`;$("recordsEmpty").hidden=filteredRecords.length>0;
-  $("recordsTableBody").innerHTML=filteredRecords.map((record)=>`<tr><td><div class="person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.document)}</small></span></div></td><td>${escapeHTML(record.advisor||"Sin asesor")}</td><td>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</td><td>${workflowStatusBadge(record)}</td><td>${escapeHTML(formatDate(record.createdAt,true))}</td><td><div class="record-row-actions"><button class="table-action" type="button" data-view-record="${escapeHTML(record.id)}">Ver</button><button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar</button></div></td></tr>`).join("");
-  $("recordsMobile").innerHTML=filteredRecords.map((record)=>`<article class="mobile-record-card"><button class="mobile-record" type="button" data-view-record="${escapeHTML(record.id)}">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.advisor||"Sin asesor")} · ${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</small></span><span>›</span></button><div class="mobile-record-footer">${workflowStatusBadge(record)}<button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar registro</button></div></article>`).join("");
+  const page=paginate(filteredRecords,recordPage);recordPage=page.page;renderListPagination("recordsPagination","records",filteredRecords.length,recordPage);
+  if(usesMobileAdminLists()){$("recordsTableBody").innerHTML="";$("recordsMobile").innerHTML=page.items.map((record)=>`<article class="mobile-record-card"><button class="mobile-record" type="button" data-view-record="${escapeHTML(record.id)}">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.advisor||"Sin asesor")} · ${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</small></span><span>›</span></button><div class="mobile-record-footer">${workflowStatusBadge(record)}<button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar registro</button></div></article>`).join("");}
+  else{$("recordsMobile").innerHTML="";$("recordsTableBody").innerHTML=page.items.map((record)=>`<tr><td><div class="person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.document)}</small></span></div></td><td>${escapeHTML(record.advisor||"Sin asesor")}</td><td>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</td><td>${workflowStatusBadge(record)}</td><td>${escapeHTML(formatDate(record.createdAt,true))}</td><td><div class="record-row-actions"><button class="table-action" type="button" data-view-record="${escapeHTML(record.id)}">Ver</button><button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar</button></div></td></tr>`).join("");}
 }
 
 function renderPaymentAdvisorFilter() {
@@ -1346,11 +1392,12 @@ function renderPayments() {
 }
 
 function renderPaymentTable() {
-  const search=normalizeText($("paymentSearch").value);const meeting=$("paymentMeetingFilter").value;const advisor=$("paymentAdvisorFilter").value;const status=$("paymentStatusFilter").value;const tickets=$("paymentTicketsFilter").value;
-  filteredPaymentRecords=records.filter(recordAttended).filter((record)=>{const haystack=normalizeText(`${record.firstName} ${record.lastName} ${record.document} ${record.advisor}`);const paidRecord=record.registrationSheetPurchased===true;const ticketsRecord=recordTicketsReceived(record);return(!search||haystack.includes(search))&&(!meeting||recordMeetingDate(record)===meeting)&&(!advisor||record.advisor===advisor)&&(!status||(status==="paid"?paidRecord:!paidRecord))&&(!tickets||(tickets==="received"?ticketsRecord:!ticketsRecord));});
+  const search=normalizeText($("paymentSearch").value).replace(/\s+/g," ").trim();const meeting=$("paymentMeetingFilter").value;const advisor=$("paymentAdvisorFilter").value;const status=$("paymentStatusFilter").value;const tickets=$("paymentTicketsFilter").value;
+  filteredPaymentRecords=records.filter(recordAttended).filter((record)=>{const paidRecord=record.registrationSheetPurchased===true;const ticketsRecord=recordTicketsReceived(record);return(!search||recordSearchText(record).includes(search))&&(!meeting||recordMeetingDate(record)===meeting)&&(!advisor||record.advisor===advisor)&&(!status||(status==="paid"?paidRecord:!paidRecord))&&(!tickets||(tickets==="received"?ticketsRecord:!ticketsRecord));});
   setText("paymentRecordCount",`${filteredPaymentRecords.length} ${filteredPaymentRecords.length===1?"persona":"personas"}`);$("paymentEmpty").hidden=filteredPaymentRecords.length>0;
-  $("paymentTableBody").innerHTML=filteredPaymentRecords.map((record)=>{const purchased=record.registrationSheetPurchased===true;return`<tr><td><div class="person-cell compact-person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName||"—")} ${escapeHTML(record.lastName||"—")}</strong></span></div></td><td>${escapeHTML(record.document||"—")}</td><td>${escapeHTML(record.advisor||"Sin asesor")}</td><td>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</td><td>${attendanceStatusBadge(record)}</td><td>${paymentStatusBadge(record)}</td><td>${ticketStatusBadge(record)}</td><td>${purchased?escapeHTML(formatDate(record.registrationSheetPurchasedAt,true)):"—"}</td><td><div class="payment-row-actions">${purchased?`<button class="table-action is-danger" type="button" data-delete-payment="${escapeHTML(record.id)}">Eliminar pago</button>`:`<button class="table-action payment-confirm-action" type="button" data-mark-sheet="${escapeHTML(record.id)}">Registrar $10.000</button>`}<button class="table-action" type="button" data-view-record="${escapeHTML(record.id)}">Ver</button></div></td></tr>`;}).join("");
-  $("paymentRecordsMobile").innerHTML=filteredPaymentRecords.map((record)=>{const purchased=record.registrationSheetPurchased===true;return`<article class="payment-mobile-record"><div class="payment-mobile-heading"><div><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>Documento ${escapeHTML(record.document||"—")}</small></div>${workflowStatusBadge(record)}</div><dl><div><dt>Asesor</dt><dd>${escapeHTML(record.advisor||"Sin asesor")}</dd></div><div><dt>Reunión</dt><dd>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</dd></div><div><dt>Asistencia</dt><dd>Confirmada</dd></div><div><dt>Pago</dt><dd>${purchased?"Pagó $10.000":"Pendiente"}</dd></div><div><dt>Boletas</dt><dd>${recordTicketsReceived(record)?"Recibió":"No recibió"}</dd></div><div><dt>Fecha de pago</dt><dd>${purchased?escapeHTML(formatDate(record.registrationSheetPurchasedAt,true)):"Sin confirmar"}</dd></div></dl><div class="payment-mobile-actions">${purchased?`<button class="button button-danger" type="button" data-delete-payment="${escapeHTML(record.id)}">Eliminar pago</button>`:`<button class="button button-primary" type="button" data-mark-sheet="${escapeHTML(record.id)}">Registrar $10.000</button>`}<button class="button button-secondary" type="button" data-view-record="${escapeHTML(record.id)}">Ver registro</button></div></article>`;}).join("");
+  const page=paginate(filteredPaymentRecords,paymentPage);paymentPage=page.page;renderListPagination("paymentsPagination","payments",filteredPaymentRecords.length,paymentPage);
+  $("paymentTableBody").innerHTML=usesMobileAdminLists()?"":page.items.map((record)=>{const purchased=record.registrationSheetPurchased===true;return`<tr><td><div class="person-cell compact-person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName||"—")} ${escapeHTML(record.lastName||"—")}</strong></span></div></td><td>${escapeHTML(record.document||"—")}</td><td>${escapeHTML(record.advisor||"Sin asesor")}</td><td>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</td><td>${attendanceStatusBadge(record)}</td><td>${paymentStatusBadge(record)}</td><td>${ticketStatusBadge(record)}</td><td>${purchased?escapeHTML(formatDate(record.registrationSheetPurchasedAt,true)):"—"}</td><td><div class="payment-row-actions">${purchased?`<button class="table-action is-danger" type="button" data-delete-payment="${escapeHTML(record.id)}">Eliminar pago</button>`:`<button class="table-action payment-confirm-action" type="button" data-mark-sheet="${escapeHTML(record.id)}">Registrar $10.000</button>`}<button class="table-action" type="button" data-view-record="${escapeHTML(record.id)}">Ver</button></div></td></tr>`;}).join("");
+  $("paymentRecordsMobile").innerHTML=usesMobileAdminLists()?page.items.map((record)=>{const purchased=record.registrationSheetPurchased===true;return`<article class="payment-mobile-record"><div class="payment-mobile-heading"><div><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>Documento ${escapeHTML(record.document||"—")}</small></div>${workflowStatusBadge(record)}</div><dl><div><dt>Asesor</dt><dd>${escapeHTML(record.advisor||"Sin asesor")}</dd></div><div><dt>Reunión</dt><dd>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</dd></div><div><dt>Asistencia</dt><dd>Confirmada</dd></div><div><dt>Pago</dt><dd>${purchased?"Pagó $10.000":"Pendiente"}</dd></div><div><dt>Boletas</dt><dd>${recordTicketsReceived(record)?"Recibió":"No recibió"}</dd></div><div><dt>Fecha de pago</dt><dd>${purchased?escapeHTML(formatDate(record.registrationSheetPurchasedAt,true)):"Sin confirmar"}</dd></div></dl><div class="payment-mobile-actions">${purchased?`<button class="button button-danger" type="button" data-delete-payment="${escapeHTML(record.id)}">Eliminar pago</button>`:`<button class="button button-primary" type="button" data-mark-sheet="${escapeHTML(record.id)}">Registrar $10.000</button>`}<button class="button button-secondary" type="button" data-view-record="${escapeHTML(record.id)}">Ver registro</button></div></article>`;}).join(""):"";
 }
 
 function renderTicketFilters() {
@@ -1370,11 +1417,12 @@ function renderTicketSummary(scoped) {
 }
 
 function renderTicketTable() {
-  const search=normalizeText($("ticketSearch").value);const meeting=$("ticketMeetingFilter").value;const convener=$("ticketAdvisorFilter").value;const program=$("ticketProgramFilter").value;
-  filteredTicketRecords=records.filter(recordTicketsReceived).filter((record)=>{const owner=recordConvener(record);const haystack=normalizeText(`${record.firstName} ${record.lastName} ${record.whatsapp} ${owner}`);const recordProgram=String(record.ticketProgram||"");return(!search||haystack.includes(search))&&(!meeting||recordMeetingDate(record)===meeting)&&(!convener||owner===convener)&&(!program||(program==="pending"?!recordProgram:recordProgram===program));});
+  const search=normalizeText($("ticketSearch").value).replace(/\s+/g," ").trim();const meeting=$("ticketMeetingFilter").value;const convener=$("ticketAdvisorFilter").value;const program=$("ticketProgramFilter").value;
+  filteredTicketRecords=records.filter(recordTicketsReceived).filter((record)=>{const owner=recordConvener(record);const recordProgram=String(record.ticketProgram||"");return(!search||recordSearchText(record).includes(search))&&(!meeting||recordMeetingDate(record)===meeting)&&(!convener||owner===convener)&&(!program||(program==="pending"?!recordProgram:recordProgram===program));});
   renderTicketSummary(filteredTicketRecords);setText("ticketRecordCount",`${filteredTicketRecords.length} ${filteredTicketRecords.length===1?"persona":"personas"}`);$("ticketsEmpty").hidden=filteredTicketRecords.length>0;
-  $("ticketTableBody").innerHTML=filteredTicketRecords.map((record)=>{const whatsapp=normalizedWhatsappTarget(record.whatsapp);return`<tr><td><div class="person-cell compact-person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName||"—")} ${escapeHTML(record.lastName||"—")}</strong></span></div></td><td>${whatsapp?`<a class="ticket-whatsapp-link" href="https://wa.me/${escapeHTML(whatsapp)}" target="_blank" rel="noopener">${escapeHTML(formatWhatsapp(record.whatsapp))}</a>`:"—"}</td><td>${escapeHTML(recordConvener(record))}</td><td>${ticketProgramBadge(record)}</td><td><strong>${recordTicketsSold(record)}</strong></td><td>${formatMoney(recordTicketMoney(record))}</td><td><strong class="ticket-profit-value">${formatMoney(recordTicketProfit(record))}</strong></td><td><button class="table-action payment-confirm-action" type="button" data-edit-ticket="${escapeHTML(record.id)}">Editar</button></td></tr>`;}).join("");
-  $("ticketRecordsMobile").innerHTML=filteredTicketRecords.map((record)=>{const whatsapp=normalizedWhatsappTarget(record.whatsapp);return`<article class="ticket-mobile-record"><div class="ticket-mobile-heading"><div><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(recordConvener(record))}</small></div>${ticketProgramBadge(record)}</div><dl><div><dt>WhatsApp</dt><dd>${whatsapp?`<a href="https://wa.me/${escapeHTML(whatsapp)}" target="_blank" rel="noopener">${escapeHTML(formatWhatsapp(record.whatsapp))}</a>`:"—"}</dd></div><div><dt>Vendidas</dt><dd>${recordTicketsSold(record)}</dd></div><div><dt>Dinero entregado</dt><dd>${formatMoney(recordTicketMoney(record))}</dd></div><div><dt>Ganancia</dt><dd>${formatMoney(recordTicketProfit(record))}</dd></div></dl><button class="button button-primary" type="button" data-edit-ticket="${escapeHTML(record.id)}">Editar boletas</button></article>`;}).join("");
+  const page=paginate(filteredTicketRecords,ticketPage);ticketPage=page.page;renderListPagination("ticketsPagination","tickets",filteredTicketRecords.length,ticketPage);
+  $("ticketTableBody").innerHTML=usesMobileAdminLists()?"":page.items.map((record)=>{const whatsapp=normalizedWhatsappTarget(record.whatsapp);return`<tr><td><div class="person-cell compact-person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName||"—")} ${escapeHTML(record.lastName||"—")}</strong></span></div></td><td>${whatsapp?`<a class="ticket-whatsapp-link" href="https://wa.me/${escapeHTML(whatsapp)}" target="_blank" rel="noopener">${escapeHTML(formatWhatsapp(record.whatsapp))}</a>`:"—"}</td><td>${escapeHTML(recordConvener(record))}</td><td>${ticketProgramBadge(record)}</td><td><strong>${recordTicketsSold(record)}</strong></td><td>${formatMoney(recordTicketMoney(record))}</td><td><strong class="ticket-profit-value">${formatMoney(recordTicketProfit(record))}</strong></td><td><button class="table-action payment-confirm-action" type="button" data-edit-ticket="${escapeHTML(record.id)}">Editar</button></td></tr>`;}).join("");
+  $("ticketRecordsMobile").innerHTML=usesMobileAdminLists()?page.items.map((record)=>{const whatsapp=normalizedWhatsappTarget(record.whatsapp);return`<article class="ticket-mobile-record"><div class="ticket-mobile-heading"><div><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(recordConvener(record))}</small></div>${ticketProgramBadge(record)}</div><dl><div><dt>WhatsApp</dt><dd>${whatsapp?`<a href="https://wa.me/${escapeHTML(whatsapp)}" target="_blank" rel="noopener">${escapeHTML(formatWhatsapp(record.whatsapp))}</a>`:"—"}</dd></div><div><dt>Vendidas</dt><dd>${recordTicketsSold(record)}</dd></div><div><dt>Dinero entregado</dt><dd>${formatMoney(recordTicketMoney(record))}</dd></div><div><dt>Ganancia</dt><dd>${formatMoney(recordTicketProfit(record))}</dd></div></dl><button class="button button-primary" type="button" data-edit-ticket="${escapeHTML(record.id)}">Editar boletas</button></article>`;}).join(""):"";
 }
 
 function openTicketEditor(id) {
@@ -1587,10 +1635,11 @@ function showSettingsTab(name) {
 }
 
 function showAdminTab(name) {
-  if(name!=="scanner")stopQrScanner();
-  document.querySelectorAll("[data-admin-tab]").forEach((button)=>button.classList.toggle("is-active",button.dataset.adminTab===name));
-  document.querySelectorAll("[data-admin-panel]").forEach((panel)=>{const active=panel.dataset.adminPanel===name;panel.hidden=!active;panel.classList.toggle("is-active",active);});
-  if(name==="records")renderRecords();if(name==="payments")renderPayments();if(name==="tickets")renderTickets();if(name==="settings")showSettingsTab(activeSettingsTab);
+  activeAdminTab=["dashboard","payments","tickets","scanner","records","settings"].includes(name)?name:"dashboard";
+  if(activeAdminTab!=="scanner")stopQrScanner();
+  document.querySelectorAll("[data-admin-tab]").forEach((button)=>button.classList.toggle("is-active",button.dataset.adminTab===activeAdminTab));
+  document.querySelectorAll("[data-admin-panel]").forEach((panel)=>{const active=panel.dataset.adminPanel===activeAdminTab;panel.hidden=!active;panel.classList.toggle("is-active",active);});
+  renderActiveAdminList();if(activeAdminTab==="settings")showSettingsTab(activeSettingsTab);
 }
 
 function renderQuestionEditor() {
@@ -1676,7 +1725,9 @@ function attachEvents() {
   document.querySelectorAll("[data-admin-tab]").forEach((button)=>button.addEventListener("click",()=>showAdminTab(button.dataset.adminTab)));document.querySelectorAll("[data-settings-tab]").forEach((button)=>button.addEventListener("click",()=>showSettingsTab(button.dataset.settingsTab)));document.querySelectorAll("[data-go-records]").forEach((button)=>button.addEventListener("click",()=>showAdminTab("records")));
   $("startQrScannerButton").addEventListener("click",startQrScanner);$("stopQrScannerButton").addEventListener("click",()=>{stopQrScanner();setScannerStatus("Cámara detenida.");});$("qrScannerImageInput").addEventListener("change",scanQrImage);
   $("scannerManualForm").addEventListener("submit",async(event)=>{event.preventDefault();stopQrScanner();await findScannerRecord($("scannerManualInput").value);});
-  $("recordSearch").addEventListener("input",renderRecords);$("recordMeetingFilter").addEventListener("change",renderRecords);$("advisorFilter").addEventListener("change",renderRecords);$("recordStatusFilter").addEventListener("change",renderRecords);$("paymentSearch").addEventListener("input",renderPaymentTable);$("paymentMeetingFilter").addEventListener("change",renderPayments);$("paymentAdvisorFilter").addEventListener("change",renderPaymentTable);$("paymentStatusFilter").addEventListener("change",renderPaymentTable);$("paymentTicketsFilter").addEventListener("change",renderPaymentTable);$("ticketSearch").addEventListener("input",renderTicketTable);$("ticketMeetingFilter").addEventListener("change",renderTickets);$("ticketAdvisorFilter").addEventListener("change",renderTicketTable);$("ticketProgramFilter").addEventListener("change",renderTicketTable);$("ticketEditForm").addEventListener("submit",saveTicketDetails);$("dateReportForm").addEventListener("submit",(event)=>{event.preventDefault();renderDateReport();});$("reportTodayButton").addEventListener("click",()=>setDateReportRange(1));$("reportWeekButton").addEventListener("click",()=>setDateReportRange(7));$("contentForm").addEventListener("submit",saveContent);$("restoreDefaultContentButton").addEventListener("click",restoreDefaultContent);$("addQuestionButton").addEventListener("click",()=>openQuestionEditor());$("questionType").addEventListener("change",toggleQuestionOptions);$("questionForm").addEventListener("submit",saveQuestion);
+  $("recordSearch").addEventListener("input",()=>scheduleListSearch("records"));$("recordMeetingFilter").addEventListener("change",()=>{recordPage=1;renderRecords();});$("advisorFilter").addEventListener("change",()=>{recordPage=1;renderRecords();});$("recordStatusFilter").addEventListener("change",()=>{recordPage=1;renderRecords();});
+  $("paymentSearch").addEventListener("input",()=>scheduleListSearch("payments"));$("paymentMeetingFilter").addEventListener("change",()=>{paymentPage=1;renderPayments();});$("paymentAdvisorFilter").addEventListener("change",()=>{paymentPage=1;renderPaymentTable();});$("paymentStatusFilter").addEventListener("change",()=>{paymentPage=1;renderPaymentTable();});$("paymentTicketsFilter").addEventListener("change",()=>{paymentPage=1;renderPaymentTable();});
+  $("ticketSearch").addEventListener("input",()=>scheduleListSearch("tickets"));$("ticketMeetingFilter").addEventListener("change",()=>{ticketPage=1;renderTickets();});$("ticketAdvisorFilter").addEventListener("change",()=>{ticketPage=1;renderTicketTable();});$("ticketProgramFilter").addEventListener("change",()=>{ticketPage=1;renderTicketTable();});$("ticketEditForm").addEventListener("submit",saveTicketDetails);$("dateReportForm").addEventListener("submit",(event)=>{event.preventDefault();renderDateReport();});$("reportTodayButton").addEventListener("click",()=>setDateReportRange(1));$("reportWeekButton").addEventListener("click",()=>setDateReportRange(7));$("contentForm").addEventListener("submit",saveContent);$("restoreDefaultContentButton").addEventListener("click",restoreDefaultContent);$("addQuestionButton").addEventListener("click",()=>openQuestionEditor());$("questionType").addEventListener("change",toggleQuestionOptions);$("questionForm").addEventListener("submit",saveQuestion);
   $("bulkDeletePhrase").addEventListener("input",updateBulkDeleteConfirmation);$("bulkDeleteForm").addEventListener("submit",deleteAllRecords);$("recordDeleteMeeting").addEventListener("change",renderMeetingDeleteControl);$("deleteRecordsByMeetingButton").addEventListener("click",deleteRecordsByMeeting);
   $("addAdvisorButton").addEventListener("click",()=>openAdvisorEditor());$("advisorForm").addEventListener("submit",saveAdvisor);$("advisorWhatsapp").addEventListener("input",(event)=>{event.target.value=event.target.value.replace(/\D/g,"");});$("addInvitationCodeButton").addEventListener("click",()=>openInvitationCodeEditor());$("invitationCodeForm").addEventListener("submit",saveInvitationCode);$("generateInvitationCodeButton").addEventListener("click",fillGeneratedInvitationCode);$("invitationCodeValue").addEventListener("input",(event)=>{event.target.value=normalizeInvitationCode(event.target.value);});$("copyInvitationCodeButton").addEventListener("click",copyRevealedInvitationCode);
   document.addEventListener("click",(event)=>{
@@ -1691,6 +1742,7 @@ function attachEvents() {
     const editTicket=event.target.closest("[data-edit-ticket]");if(editTicket)openTicketEditor(editTicket.dataset.editTicket);
     const removeRecord=event.target.closest("[data-delete-record]");if(removeRecord)deleteRecord(removeRecord.dataset.deleteRecord);
     const removeAllRecords=event.target.closest("[data-delete-all-records]");if(removeAllRecords&&!removeAllRecords.disabled)openBulkDeleteModal();
+    const pageButton=event.target.closest("[data-page-target][data-page-number]");if(pageButton&&!pageButton.disabled)renderRequestedPage(pageButton.dataset.pageTarget,Number(pageButton.dataset.pageNumber));
     const edit=event.target.closest("[data-edit-question]");if(edit)openQuestionEditor(edit.dataset.editQuestion);
     const move=event.target.closest("[data-move-question]");if(move)moveQuestion(move.dataset.questionId,move.dataset.moveQuestion);
     const removeQuestion=event.target.closest("[data-delete-question]");if(removeQuestion)deleteQuestion(removeQuestion.dataset.deleteQuestion);
@@ -1703,6 +1755,7 @@ function attachEvents() {
   $("cancelConfirmButton").addEventListener("click",()=>resolveConfirm(false));$("acceptConfirmButton").addEventListener("click",()=>resolveConfirm(true));
   document.addEventListener("visibilitychange",()=>{if(document.hidden)stopQrScanner();});
   document.addEventListener("keydown",(event)=>{if(event.key==="Escape"){const open=document.querySelector(".modal-backdrop:not([hidden])");if(open&&open.id!=="confirmModal")closeModal(open.id);}if(event.ctrlKey&&event.altKey&&event.key.toLowerCase()==="a"){event.preventDefault();openAccessChooser();}});
+  const adminListMedia=window.matchMedia("(max-width: 760px)");const rerenderVisibleList=()=>{if(!$("adminView").hidden)renderActiveAdminList();};if(adminListMedia.addEventListener)adminListMedia.addEventListener("change",rerenderVisibleList);else adminListMedia.addListener(rerenderVisibleList);
 }
 
 function attachPhotoEvents() {
