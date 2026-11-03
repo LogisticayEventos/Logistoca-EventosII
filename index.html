@@ -25,10 +25,29 @@
   </header>
 
   <main id="inicio" class="page-shell">
-    <section id="formView" class="form-card" aria-labelledby="pageTitle">
+    <section id="welcomeView" class="welcome-card" aria-labelledby="welcomeTitle">
+      <div class="welcome-intro">
+        <img class="welcome-logo" src="logo.png" width="180" height="180" alt="Logística &amp; Eventos · Equipo Verde" fetchpriority="high" decoding="async">
+        <span id="welcomeBrandName" class="welcome-eyebrow">LOGÍSTICA &amp; EVENTOS</span>
+        <h1 id="welcomeTitle">Bienvenido a nuestro registro</h1>
+        <p>Completa tu preinscripción y recibe tu carné digital para asistir a tu entrevista e iniciar a trabajar con nosotros.</p>
+        <button id="enterRegistrationButton" class="button button-primary welcome-enter" type="button">Ingresar al formulario <span aria-hidden="true">→</span></button>
+        <small class="welcome-process">Tus datos, tu foto y tu carné. Todo en un solo lugar.</small>
+      </div>
+      <section class="welcome-resources" aria-label="Logotipos institucionales">
+        <div class="welcome-entity-grid">
+          <span class="welcome-entity-image"><img src="entidades/policia.png" width="72" height="72" alt="Policía Nacional de Colombia" loading="lazy" decoding="async"></span>
+          <span class="welcome-entity-image"><img src="entidades/rnt.png" width="72" height="72" alt="Registro Nacional de Turismo" loading="lazy" decoding="async"></span>
+          <span class="welcome-entity-image is-inverse"><img src="entidades/camara.svg" width="112" height="45" alt="Cámara de Comercio de Bogotá" loading="lazy" decoding="async"></span>
+          <span class="welcome-entity-image"><img src="entidades/dian.png" width="144" height="64" alt="DIAN" loading="lazy" decoding="async"></span>
+        </div>
+      </section>
+    </section>
+
+    <section id="formView" class="form-card" aria-labelledby="pageTitle" hidden>
       <div class="hero-copy">
         <span class="eyebrow" id="heroEyebrow">Inscripción de nuevos aspirantes</span>
-        <h1 id="pageTitle">Regístrate y recibe tu carné digital</h1>
+        <h1 id="pageTitle" tabindex="-1">Regístrate y recibe tu carné digital</h1>
         <p id="heroDescription">Completa tus datos, carga una foto tipo carné y descarga tu comprobante para presentarlo el día de la reunión.</p>
         <div class="hero-badges" aria-label="Características del proceso"><span>✓ Registro sencillo</span><span>✓ Información protegida</span><span>✓ Carné descargable</span></div>
       </div>

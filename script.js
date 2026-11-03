@@ -165,6 +165,7 @@ let pendingRecruiterContext = null;
 let currentDeliveryContact = null;
 let recruiterSetupMode = false;
 let activeAdminTab = "dashboard";
+let welcomeDismissed = false;
 let activeSettingsTab = "team";
 let latestInvitationCodeReveal = "";
 let bulkDeleteRunning = false;
@@ -382,6 +383,7 @@ function setRequiredText(id,value) { const node=$(id);if(!node)return;node.textC
 
 function applyContent() {
   content=normalizeContent(content);
+  setText("welcomeBrandName",content.brandName);
   const mapping={brandName:"brandName",brandSubtitle:"brandSubtitle",heroEyebrow:"heroEyebrow",heroTitle:"pageTitle",heroDescription:"heroDescription",progress1:"progressStep1",progress2:"progressStep2",progress3:"progressStep3",progress4:"progressStep4",step1Title:"step1Title",step1Description:"step1Description",step1Notice:"step1Notice",step2Title:"step2Title",step2Description:"step2Description",step2Notice:"step2Notice",step3Title:"step3Title",step3Description:"step3Description",step3Notice:"step3Notice",step4Title:"step4Title",step4Description:"step4Description",photoTitle:"photoTitle",photoDescription:"photoDescription",confirmationsTitle:"confirmationTitle",reviewTitle:"reviewTitle",reviewDescription:"reviewDescription",submitButtonText:"submitButtonLabel",resultEyebrow:"resultEyebrow",resultTitle:"resultTitle",resultDescription:"resultDescription",downloadButtonText:"downloadCredential",shareButtonText:"shareCredential",whatsappButtonText:"whatsappButton",restartButtonText:"restartButton",footerText:"footerText",resultWarning:"resultWarning",meetingLabel:"meetingLabel",meetingAddress:"meetingAddress"};
   Object.entries(mapping).forEach(([key,id])=>setText(id,content[key]));
   setRequiredText("meetingConsentText",content.meetingConsentText);setRequiredText("privacyConsentText",content.privacyConsentText);
@@ -680,6 +682,11 @@ function validateStep(stepNumber) {
     firstInvalid?.closest(".field,.choice-field,.subsection")?.scrollIntoView({ behavior:"smooth", block:"center" });
   }
   return valid;
+}
+
+function enterRegistration() {
+  welcomeDismissed=true;$("welcomeView").hidden=true;$("formView").hidden=false;
+  $("formView").scrollIntoView({block:"start",behavior:"auto"});$("pageTitle").focus({preventScroll:true});
 }
 
 function showStep(number, scroll = true) {
@@ -991,6 +998,7 @@ function demoRecords() {
 
 async function showDemoCredential() {
   if(!SHOW_DEMO_CREDENTIAL)return;
+  welcomeDismissed=true;$("welcomeView").hidden=true;
   const record=records.find((item)=>item.id==="DEMO-001")||demoRecords()[0];let values={};try{values=JSON.parse(record.answersJson||"{}");}catch{}
   restoreAnswers(values);const portrait=document.createElement("canvas");portrait.width=600;portrait.height=750;const ctx=portrait.getContext("2d");const gradient=ctx.createLinearGradient(0,0,0,750);gradient.addColorStop(0,"#e7f5ef");gradient.addColorStop(1,"#bdd8cc");ctx.fillStyle=gradient;ctx.fillRect(0,0,600,750);ctx.fillStyle="#6f9e8a";ctx.beginPath();ctx.arc(300,270,105,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.ellipse(300,675,210,230,0,Math.PI,0);ctx.fill();ctx.fillStyle="#ffffff";ctx.font="900 56px Arial";ctx.textAlign="center";ctx.fillText("AR",300,700);
   photoState={image:portrait,zoom:1,panX:0,panY:0,dragging:false,pointerX:0,pointerY:0};registrationId="DEMO-001";cacheCurrentCredential(true);await drawCredential();updateWhatsappLink();$("formView").hidden=true;$("resultView").hidden=false;$("sendNotice").className="notice notice-success";$("sendNotice").querySelector("p").textContent="Vista de demostración: carné vertical con WhatsApp, logo y QR protegido.";
@@ -1043,6 +1051,7 @@ function adminErrorMessage(error) {
 }
 
 async function showAdminView(email) {
+  $("welcomeView").hidden=true;
   $("publicHeader").hidden=true;$("publicFooter").hidden=true;$("formView").hidden=true;$("resultView").hidden=true;$("adminView").hidden=false;$("adminUserEmail").textContent=email||ADMIN_EMAIL;window.scrollTo({top:0,behavior:"smooth"});
   setLoading(true,"Cargando control de inscripciones…");
   try { if(!IS_DEMO)await ensureQuestionConfig();await loadAdminRecords();renderQuestionEditor();if(LINKED_RECORD_ID)await openLinkedRecord();else showAdminTab("dashboard"); }
@@ -1051,7 +1060,7 @@ async function showAdminView(email) {
 }
 
 function closeAdminView() {
-  stopQrScanner();recordsUnsubscribe?.();recordsUnsubscribe=null;$("adminView").hidden=true;$("publicHeader").hidden=false;$("publicFooter").hidden=false;$("formView").hidden=false;$("resultView").hidden=true;showStep(1,false);window.scrollTo({top:0,behavior:"smooth"});
+  stopQrScanner();recordsUnsubscribe?.();recordsUnsubscribe=null;$("adminView").hidden=true;$("publicHeader").hidden=false;$("publicFooter").hidden=false;$("welcomeView").hidden=welcomeDismissed;$("formView").hidden=!welcomeDismissed;$("resultView").hidden=true;showStep(1,false);window.scrollTo({top:0,behavior:"smooth"});
 }
 
 async function logoutAdmin() {
@@ -1712,6 +1721,7 @@ async function restoreDefaultContent() {
 }
 
 function attachEvents() {
+  $("enterRegistrationButton").addEventListener("click",enterRegistration);
   document.querySelectorAll("[data-next]").forEach((button)=>button.addEventListener("click",()=>{if(validateStep(currentStep))showStep(currentStep+1);}));
   document.querySelectorAll("[data-prev]").forEach((button)=>button.addEventListener("click",()=>showStep(currentStep-1)));
   form.addEventListener("submit",submitRegistration);
@@ -1775,6 +1785,7 @@ function attachPhotoEvents() {
 }
 
 async function init() {
+  if(LINKED_RECORD_ID){welcomeDismissed=true;$("welcomeView").hidden=true;$("formView").hidden=false;}
   pendingRecruiterContext=recruiterContextFromUrl();recruiterContext=null;currentDeliveryContact=null;recruiterSetupMode=false;
   renderAllQuestions();applyContent();renderRecruiterContextBanner();renderSavedCredentialPanel();drawPhotoPlaceholder();attachEvents();attachPhotoEvents();showStep(1,false);showConnection("Conectando con el sistema de inscripciones…");await initializeBackend();renderSavedCredentialPanel();await loadCredentialLogo();
   if(LINKED_RECORD_ID)await openAdminAccess();else await showDemoCredential();
