@@ -284,10 +284,10 @@ function normalizeAdvisorProfile(value={},index=0) {
 }
 
 function normalizeAdvisorProfiles(values,fallbackNames=ADVISORS) {
-  const source=Array.isArray(values)&&values.length?values:fallbackNames.map((name,index)=>({id:`advisor-${index+1}`,name,whatsapp:"",active:true}));
+  const source=Array.isArray(values)?values:fallbackNames.map((name,index)=>({id:`advisor-${index+1}`,name,whatsapp:"",active:true}));
   const seen=new Set();const clean=[];
   source.forEach((value,index)=>{const advisor=normalizeAdvisorProfile(typeof value==="string"?{name:value}:value,index);const key=normalizeText(advisor.name);if(!advisor.name||seen.has(key))return;seen.add(key);clean.push(advisor);});
-  return clean.length?clean:normalizeAdvisorProfiles([],ADVISORS);
+  return clean;
 }
 
 function normalizeSelfRegisteredAdvisor(value={},documentId="") {
@@ -297,7 +297,12 @@ function normalizeSelfRegisteredAdvisor(value={},documentId="") {
   return {...profile,firstName,lastName,source:"self",documentId:String(documentId),createdByUid:String(value.createdByUid||"")};
 }
 
-function advisorDirectoryProfiles() { return [...advisorProfiles.map((advisor)=>({...advisor,source:"admin"})),...selfRegisteredAdvisorProfiles]; }
+function advisorDirectoryProfiles() {
+  // Legacy form options may mirror an actual self-registration without its phone.
+  const registeredNames=new Set(selfRegisteredAdvisorProfiles.map(profile=>normalizeText(profile.name)));
+  const manual=advisorProfiles.filter(profile=>profile.whatsapp||!registeredNames.has(normalizeText(profile.name)));
+  return [...manual.map(profile=>({...profile,source:"admin"})),...selfRegisteredAdvisorProfiles];
+}
 
 function availableAdvisorProfiles() {
   const seen=new Set();return advisorDirectoryProfiles().filter((advisor)=>{const key=normalizeText(advisor.name);if(!key||seen.has(key))return false;seen.add(key);return true;});
@@ -326,7 +331,7 @@ function generateInvitationCodeValue() {
 function activeAdvisorNames() { return availableAdvisorProfiles().filter((advisor)=>advisor.active).map((advisor)=>advisor.name).sort((a,b)=>a.localeCompare(b,"es",{sensitivity:"base"})); }
 
 function syncAdvisorQuestionOptions() {
-  const names=activeAdvisorNames();const advisorQuestion=questions.find((question)=>question.id==="advisor");if(advisorQuestion)advisorQuestion.options=names.length?names:[ADVISORS[0]];
+  const advisorQuestion=questions.find((question)=>question.id==="advisor");if(advisorQuestion)advisorQuestion.options=activeAdvisorNames();
 }
 
 function advisorContactByName(name) {
@@ -1135,6 +1140,7 @@ async function ensureQuestionConfig() {
 }
 
 function questionForStorage(question) {
+  if(question.id==="advisor")question={...question,options:advisorProfiles.filter(profile=>profile.active).map(profile=>profile.name)};
   const clean=normalizeQuestion(question);return Object.fromEntries(Object.entries(clean).filter(([,value])=>value!==""&&value!==0&&value!==false&&!(Array.isArray(value)&&!value.length)));
 }
 
