@@ -60,6 +60,7 @@
         <div class="saved-credential-actions"><button id="restoreSavedCredentialButton" class="button button-secondary" type="button">Ver mi carné</button><button id="forgetSavedCredentialButton" class="text-button" type="button">Quitar de este dispositivo</button></div>
       </section>
 
+      <p id="linkStatus" role="alert" hidden></p>
       <section id="recruiterContextBanner" class="recruiter-context-banner" aria-labelledby="recruiterContextName" hidden>
         <span class="recruiter-context-icon" aria-hidden="true">↗</span>
         <div class="recruiter-context-copy"><span>Enlace personalizado de reclutador</span><strong id="recruiterContextName"></strong><small id="recruiterContextWhatsapp"></small></div>
@@ -378,5 +379,17 @@
   <script defer src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
   <script defer src="script.js"></script>
+  <div id="advisorLinkModal" class="modal-backdrop" hidden>
+    <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="advisorLinkTitle">
+      <h2 id="advisorLinkTitle">Enlace de inscripción</h2>
+      <p>Quienes usen este enlace quedarán asignados a <strong id="linkOwner"></strong> y no podrán cambiar de asesor en el formulario.</p>
+      <label class="field"><span>Enlace para aspirantes</span><input id="advisorUrl" type="url" readonly></label>
+      <div class="manager-actions">
+        <button type="button" id="copyAdvisorUrl">Copiar enlace</button>
+        <button type="button" id="shareAdvisorUrl">Compartir</button>
+        <button type="button" data-close-modal="advisorLinkModal">Cerrar</button>
+      </div>
+    </section>
+  </div>
 </body>
 </html>

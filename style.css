@@ -458,6 +458,8 @@ a { color: inherit; }
 .table-action { padding: 7px 10px; cursor: pointer; color: var(--green-dark); border: 1px solid #cfe6db; border-radius: 8px; background: #f2fbf6; font-size: .68rem; font-weight: 800; }
 .table-action.is-danger { color: #9d3443; border-color: #edcfd5; background: #fff7f8; }
 .table-action.is-danger:hover { color: #fff; border-color: var(--danger); background: var(--danger); }
+.table-action.absence-chat { background: #087749; color: white; text-decoration: none; font-size: .875rem; }
+.mobile-record-footer { flex-wrap: wrap; }
 .record-row-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; min-width: 105px; }
 .attendance-status, .workflow-status { display: inline-flex; align-items: center; justify-content: center; padding: 6px 9px; border-radius: 999px; font-size: .61rem; font-weight: 850; line-height: 1.2; white-space: nowrap; }
 .attendance-status.is-attended, .workflow-status.is-attended { color: #07583c; background: #e2f6eb; }
@@ -622,7 +624,11 @@ a { color: inherit; }
 .manager-info small.is-warning { color: #a46616; font-weight: 750; }
 .mini-status { flex: 0 0 auto; padding: 4px 6px; color: #7b8882; border-radius: 6px; background: #edf1ef; font-size: .53rem; font-weight: 850; text-transform: uppercase; }
 .mini-status.is-active { color: var(--green-dark); background: #dff5ea; }
-.manager-actions { display: flex; gap: 5px; }
+.manager-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+#advisorLinkModal .manager-actions { margin-top: 1rem; gap: .5rem; }
+#advisorLinkModal button { min-height: 44px; font-size: .9rem; }
+#copyAdvisorUrl { background: #087749; color: white; }
+#linkStatus { margin: 1rem; color: #842833; font-weight: 600; }
 .manager-actions button { min-height: 31px; padding: 0 8px; cursor: pointer; color: var(--green-dark); border: 1px solid #d5e7de; border-radius: 8px; background: #f7fcf9; font-size: .6rem; font-weight: 800; }
 .manager-actions button.delete { color: #9d3443; border-color: #efd8dc; background: #fff8f9; }
 .manager-empty { padding: 42px 20px; color: var(--muted); text-align: center; }

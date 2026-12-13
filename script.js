@@ -36,6 +36,34 @@ const SEARCH_DEBOUNCE_MS = 120;
 const COMPANY_WHATSAPP = "573224343263";
 const TOTAL_STEPS = 4;
 const PAGE_PARAMS = new URLSearchParams(location.search);
+function registrationPage() {
+  try {
+    if(window.parent!==window && window.parent.location.origin===location.origin)
+      return new URL(window.parent.location.href);
+  } catch {}
+  return new URL(location.href);
+}
+const referralParams=registrationPage().searchParams.getAll("asesor");
+const referralId=referralParams.length===1?referralParams[0]:null;
+let directoryReady=false;
+function linkedProfile(){
+  if(!referralId || !configurationLoaded || (!directoryReady && !IS_DEMO))return null;
+  const matches=advisorDirectoryProfiles().filter(item=>item.id===referralId);
+  return matches.length===1 && matches[0].active ? matches[0] : null;
+}
+function advisorUrl(id){
+  const url=registrationPage();
+  url.search="";url.hash="";
+  url.searchParams.set("asesor",id);
+  return url.href;
+}
+function showAdvisorLink(profile){
+  if(!profile?.active)return showToast("Este asesor está inactivo.");
+  setText("linkOwner",profile.name);
+  $("advisorUrl").value=advisorUrl(profile.id);
+  $("shareAdvisorUrl").hidden=!navigator.share;
+  openModal("advisorLinkModal");
+}
 const IS_DEMO = location.hostname === "terminal.local" && PAGE_PARAMS.get("demo") === "1";
 const linkedRecordParam = PAGE_PARAMS.get("registro") || "";
 const LINKED_RECORD_ID = /^[A-Za-z0-9_-]{4,120}$/.test(linkedRecordParam) ? linkedRecordParam : "";
@@ -430,6 +458,17 @@ function normalizeQuestion(question, index = 0) {
 }
 
 function renderAllQuestions(preserveValues = false) {
+  if(referralParams.length){
+    const profile=linkedProfile();
+    recruiterContext=profile?{...profile,firstName:profile.name.split(" ")[0]}:null;
+    pendingRecruiterContext=null;
+    if(!$("formView").hidden || !registrationId)currentDeliveryContact=recruiterContext;
+    renderRecruiterContextBanner();
+    $("linkStatus").hidden=!!profile;
+    setText("linkStatus",profile?"":configurationLoaded && (directoryReady||IS_DEMO)
+      ?"Este enlace no está activo. Solicita un enlace nuevo a tu asesor."
+      :"Verificando tu asesor… Si tarda, revisa tu conexión y vuelve a cargar la página.");
+  }
   const values = preserveValues ? collectAnswers() : {};
   for (let step = 1; step <= TOTAL_STEPS; step += 1) {
     const container = $(`questionsStep${step}`);
@@ -446,6 +485,12 @@ function applyRecruiterContextToForm() {
   if(!advisorSelect||!wrapper)return;
   wrapper.classList.toggle("is-recruiter-assigned",Boolean(recruiterContext));
   wrapper.querySelector(".recruiter-assignment-help")?.remove();
+  if(referralParams.length){
+    const name=recruiterContext?.name||"";
+    advisorSelect.replaceChildren(new Option(name||"Asesor no disponible",name));
+    advisorSelect.disabled=true;
+    if(!name)return;
+  }
   if(!recruiterContext){advisorSelect.disabled=false;advisorSelect.removeAttribute("aria-readonly");return;}
   if(![...advisorSelect.options].some((option)=>option.value===recruiterContext.name)){
     const option=document.createElement("option");option.value=recruiterContext.name;option.textContent=recruiterContext.name;advisorSelect.append(option);
@@ -462,6 +507,7 @@ function renderRecruiterContextBanner() {
 }
 
 function refreshRecruiterAccess() {
+  if(referralParams.length){renderAllQuestions(true);return;}
   const candidate=pendingRecruiterContext||recruiterContext;if(!candidate)return;
   const authorized=Boolean(candidate.accessHash&&recruiterInviteCodes.some((code)=>code.active&&code.hash===candidate.accessHash));
   if(authorized){
@@ -511,7 +557,7 @@ async function registerRecruiterAsAdvisor(profile,invitation) {
   const own=selfRegisteredAdvisorProfiles.find((advisor)=>advisor.createdByUid&&advisor.createdByUid===(auth?.currentUser?.uid||publicUser?.uid));
   const others=advisorDirectoryProfiles().filter((advisor)=>advisor.id!==own?.id);
   const sameName=others.find((advisor)=>normalizeText(advisor.name)===normalizeText(profile.name));const sameWhatsapp=others.find((advisor)=>advisor.whatsapp===profile.whatsapp);
-  if(sameName&&sameName.whatsapp===profile.whatsapp)return{alreadyExists:true};
+  if(sameName&&sameName.whatsapp===profile.whatsapp)return{alreadyExists:true,profile:sameName};
   if(sameName)throw new Error("Ya existe un asesor con ese nombre. Comunícate con el administrador para actualizarlo.");
   if(sameWhatsapp)throw new Error("Ese WhatsApp ya pertenece a otro asesor. Revisa el número o comunícate con el administrador.");
   const documentId=IS_DEMO?(publicUser?.uid||"demo-public"):auth?.currentUser?.uid;if(!documentId)throw new Error("Espera unos segundos y vuelve a intentarlo.");
@@ -534,7 +580,7 @@ async function saveRecruiterSetup(event) {
   if(!next){$("recruiterFormError").textContent="Revisa el nombre, apellido y WhatsApp. El número debe comenzar por 3 y tener 10 dígitos.";button.disabled=false;button.textContent="Agregarme como asesor";return;}
   button.textContent="Agregándote como asesor…";
   try{
-    const result=await registerRecruiterAsAdvisor(next,invitation);storeRecruiterContext(next);syncAdvisorQuestionOptions();renderAllQuestions(true);renderTeamConfiguration();closeModal("recruiterModal");showToast(result.alreadyExists?"Ya apareces en la lista de asesores.":"Listo: ya apareces en la lista de asesores.");
+    const result=await registerRecruiterAsAdvisor(next,invitation);storeRecruiterContext(next);syncAdvisorQuestionOptions();renderAllQuestions(true);renderTeamConfiguration();closeModal("recruiterModal");showAdvisorLink(result.profile);
   }catch(error){console.error(error);$("recruiterFormError").textContent=error?.code==="permission-denied"?"No fue posible agregarte en este momento. Comunícate con el administrador.":error.message||"No fue posible agregarte como asesor.";}
   finally{button.disabled=false;button.textContent=selfRegisteredAdvisorProfiles.some((advisor)=>advisor.createdByUid===(auth?.currentUser?.uid||publicUser?.uid))?"Actualizar mis datos":"Agregarme como asesor";}
 }
@@ -606,6 +652,7 @@ function renderChoiceQuestion(question) {
 }
 
 function questionValue(question) {
+  if(question.id==="advisor" && referralParams.length)return recruiterContext?.name||"";
   if (question.type === "checkbox") return [...form.querySelectorAll(`[name="answer-${question.id}"]:checked`)].map((input) => input.value);
   if (question.type === "radio") return form.querySelector(`[name="answer-${question.id}"]:checked`)?.value || "";
   return $(`q-${question.id}`)?.value.trim() || "";
@@ -657,6 +704,7 @@ function clearInvalid(target) {
 }
 
 function validateStep(stepNumber) {
+  if(referralParams.length && !linkedProfile()){showToast($("linkStatus").textContent);return false;}
   const step = steps.find((item) => Number(item.dataset.step) === stepNumber);
   if (!step) return true;
   updateMinorQuestions();
@@ -932,7 +980,7 @@ function updateWhatsappLink() {
 }
 
 async function initializeBackend() {
-  if (IS_DEMO) { firebaseReady=true;configurationLoaded=true;publicUser={uid:"demo-public",isAnonymous:true};records=demoRecords();hideConnection();return; }
+  if (IS_DEMO) { firebaseReady=true;configurationLoaded=true;publicUser={uid:"demo-public",isAnonymous:true};records=demoRecords();renderAllQuestions(true);hideConnection();return; }
   if (!window.firebase) { showConnection("No fue posible cargar la conexión. Revisa internet e inténtalo nuevamente.",true); return; }
   try {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
@@ -952,6 +1000,7 @@ async function initializeBackend() {
 function subscribeSelfRegisteredAdvisors() {
   if(IS_DEMO||!db)return;recruiterProfilesUnsubscribe?.();
   recruiterProfilesUnsubscribe=db.collection("asesores_reclutadores").onSnapshot((snapshot)=>{
+    directoryReady=true;
     selfRegisteredAdvisorProfiles=snapshot.docs.map((document)=>normalizeSelfRegisteredAdvisor(document.data(),document.id)).filter(Boolean);
     syncAdvisorQuestionOptions();renderAllQuestions(true);renderTeamConfiguration();
   },(error)=>console.warn("No se pudo cargar la lista de reclutadores",error));
@@ -960,7 +1009,7 @@ function subscribeSelfRegisteredAdvisors() {
 function subscribeQuestionConfig() {
   questionUnsubscribe?.();
   questionUnsubscribe=db.collection("configuracion").doc("formulario_inscripcion").onSnapshot((snapshot)=>{
-    if (!snapshot.exists){configurationLoaded=true;return;}
+    if (!snapshot.exists){configurationLoaded=true;renderAllQuestions(true);return;}
     const data=snapshot.data();
     if (Array.isArray(data.questions)&&data.questions.length)questions=data.questions.map(normalizeQuestion);
     const advisorQuestion=questions.find((question)=>question.id==="advisor");advisorProfiles=normalizeAdvisorProfiles(data.advisors,advisorQuestion?.options?.length?advisorQuestion.options:ADVISORS);recruiterInviteCodes=normalizeInvitationCodes(data.recruiterInviteCodes);syncAdvisorQuestionOptions();
@@ -973,7 +1022,11 @@ function subscribeQuestionConfig() {
 async function saveRegistration() {
   const values=collectAnswers();
   const delivery=currentDeliveryContact||deliveryContactForCurrentForm();
-  if(recruiterContext)values.advisor=recruiterContext.name;
+  if(referralParams.length){
+    const profile=linkedProfile();
+    if(!profile)throw new Error("Enlace de asesor no disponible");
+    values.advisorId=profile.id;values.advisor=profile.name;
+  }else if(recruiterContext)values.advisor=recruiterContext.name;
   if(delivery){values.recruiterName=delivery.name;values.recruiterWhatsapp=delivery.whatsapp;}
   values.meetingConsent=$("meetingConsent").checked;values.privacyConsent=$("privacyConsent").checked;values.meetingDate=content.meetingDate;
   const payload={
@@ -1373,13 +1426,24 @@ function renderAdvisorFilter() {
   $("advisorFilter").innerHTML=`<option value="">Todos los asesores</option>${advisors.map((name)=>`<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join("")}`;if(advisors.includes(current))$("advisorFilter").value=current;
 }
 
+function absenceWhatsapp(record, today) {
+  if(recordAttended(record))return "";
+  const meeting=recordMeetingDate(record);
+  const phone=normalizedWhatsappTarget(record.whatsapp);
+  if(!meeting || meeting>today || !/^[1-9]\d{7,14}$/.test(phone))return "";
+  const name=String(record.firstName||"").trim();
+  const message=`¡Hola${name?" "+name:""}! Notamos que no asististe${meeting===today?" hoy":""} a nuestra reunión. ¿Podemos contar contigo mañana para tu entrevista y dar el siguiente paso para trabajar con nosotros?`;
+  return `<a class="table-action absence-chat" href="https://wa.me/${phone}?text=${encodeURIComponent(message)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`;
+}
+
 function renderRecords() {
+  const today=localDateInputValue(new Date());
   const search=normalizeText($("recordSearch").value).replace(/\s+/g," ").trim();const meeting=$("recordMeetingFilter").value;const advisor=$("advisorFilter").value;const status=$("recordStatusFilter").value;
   filteredRecords=records.filter((record)=>{const attended=recordAttended(record);const paid=record.registrationSheetPurchased===true;const matchesStatus=!status||(status==="pending"?!attended:status==="attended"?attended&&!paid:paid);return(!search||recordSearchText(record).includes(search))&&(!meeting||recordMeetingDate(record)===meeting)&&(!advisor||record.advisor===advisor)&&matchesStatus;});
   $("recordCountBadge").textContent=`${filteredRecords.length} ${filteredRecords.length===1?"registro":"registros"}`;$("recordsEmpty").hidden=filteredRecords.length>0;
   const page=paginate(filteredRecords,recordPage);recordPage=page.page;renderListPagination("recordsPagination","records",filteredRecords.length,recordPage);
-  if(usesMobileAdminLists()){$("recordsTableBody").innerHTML="";$("recordsMobile").innerHTML=page.items.map((record)=>`<article class="mobile-record-card"><button class="mobile-record" type="button" data-view-record="${escapeHTML(record.id)}">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.advisor||"Sin asesor")} · ${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</small></span><span>›</span></button><div class="mobile-record-footer">${workflowStatusBadge(record)}<button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar registro</button></div></article>`).join("");}
-  else{$("recordsMobile").innerHTML="";$("recordsTableBody").innerHTML=page.items.map((record)=>`<tr><td><div class="person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.document)}</small></span></div></td><td>${escapeHTML(record.advisor||"Sin asesor")}</td><td>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</td><td>${workflowStatusBadge(record)}</td><td>${escapeHTML(formatDate(record.createdAt,true))}</td><td><div class="record-row-actions"><button class="table-action" type="button" data-view-record="${escapeHTML(record.id)}">Ver</button><button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar</button></div></td></tr>`).join("");}
+  if(usesMobileAdminLists()){$("recordsTableBody").innerHTML="";$("recordsMobile").innerHTML=page.items.map((record)=>`<article class="mobile-record-card"><button class="mobile-record" type="button" data-view-record="${escapeHTML(record.id)}">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.advisor||"Sin asesor")} · ${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</small></span><span>›</span></button><div class="mobile-record-footer">${workflowStatusBadge(record)}${absenceWhatsapp(record,today)}<button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar registro</button></div></article>`).join("");}
+  else{$("recordsMobile").innerHTML="";$("recordsTableBody").innerHTML=page.items.map((record)=>`<tr><td><div class="person-cell">${recordPhoto(record)}<span><strong>${escapeHTML(record.firstName)} ${escapeHTML(record.lastName)}</strong><small>${escapeHTML(record.document)}</small></span></div></td><td>${escapeHTML(record.advisor||"Sin asesor")}</td><td>${escapeHTML(meetingDateLabel(recordMeetingDate(record)))}</td><td>${workflowStatusBadge(record)}</td><td>${escapeHTML(formatDate(record.createdAt,true))}</td><td><div class="record-row-actions"><button class="table-action" type="button" data-view-record="${escapeHTML(record.id)}">Ver</button>${absenceWhatsapp(record,today)}<button class="table-action is-danger" type="button" data-delete-record="${escapeHTML(record.id)}">Eliminar</button></div></td></tr>`).join("");}
 }
 
 function renderPaymentAdvisorFilter() {
@@ -1564,7 +1628,7 @@ function renderTeamConfiguration() {
   const directory=advisorDirectoryProfiles();const activeAdvisors=directory.filter((advisor)=>advisor.active).length;const activeCodes=recruiterInviteCodes.filter((code)=>code.active).length;
   const orderedAdvisors=[...directory].sort((a,b)=>a.name.localeCompare(b.name,"es",{sensitivity:"base"}));const orderedCodes=[...recruiterInviteCodes].sort((a,b)=>b.createdAt-a.createdAt);
   setText("advisorManagerCount",`${activeAdvisors} ${activeAdvisors===1?"asesor activo":"asesores activos"}`);setText("invitationCodeCount",`${activeCodes} ${activeCodes===1?"código activo":"códigos activos"}`);
-  $("advisorManagerList").innerHTML=orderedAdvisors.map((advisor)=>{const initials=advisor.name.split(/\s+/).slice(0,2).map((part)=>part.charAt(0)).join("").toLocaleUpperCase("es");const origin=advisor.source==="self"?"Autoregistrado · ":"";return`<article class="manager-row${advisor.active?"":" is-inactive"}"><span class="manager-avatar" aria-hidden="true">${escapeHTML(initials)}</span><div class="manager-info"><div><strong>${escapeHTML(advisor.name)}</strong><span class="mini-status ${advisor.active?"is-active":""}">${advisor.active?"Activo":"Inactivo"}</span></div><small class="${advisor.whatsapp?"":"is-warning"}">${escapeHTML(origin)}${advisor.whatsapp?`WhatsApp ${escapeHTML(formatWhatsapp(advisor.whatsapp))}`:"WhatsApp pendiente"}</small></div><div class="manager-actions"><button type="button" data-edit-advisor="${escapeHTML(advisor.id)}" title="Editar asesor">Editar</button><button class="delete" type="button" data-delete-advisor="${escapeHTML(advisor.id)}" title="Eliminar asesor">Eliminar</button></div></article>`;}).join("")||`<div class="manager-empty"><span>＋</span><strong>No hay asesores</strong><p>Agrega el primer perfil para habilitar el formulario.</p></div>`;
+  $("advisorManagerList").innerHTML=orderedAdvisors.map((advisor)=>{const initials=advisor.name.split(/\s+/).slice(0,2).map((part)=>part.charAt(0)).join("").toLocaleUpperCase("es");const origin=advisor.source==="self"?"Autoregistrado · ":"";return`<article class="manager-row${advisor.active?"":" is-inactive"}"><span class="manager-avatar" aria-hidden="true">${escapeHTML(initials)}</span><div class="manager-info"><div><strong>${escapeHTML(advisor.name)}</strong><span class="mini-status ${advisor.active?"is-active":""}">${advisor.active?"Activo":"Inactivo"}</span></div><small class="${advisor.whatsapp?"":"is-warning"}">${escapeHTML(origin)}${advisor.whatsapp?`WhatsApp ${escapeHTML(formatWhatsapp(advisor.whatsapp))}`:"WhatsApp pendiente"}</small></div><div class="manager-actions">${advisor.active?`<button type="button" data-link-advisor="${escapeHTML(advisor.id)}">Enlace</button>`:""}<button type="button" data-edit-advisor="${escapeHTML(advisor.id)}" title="Editar asesor">Editar</button><button class="delete" type="button" data-delete-advisor="${escapeHTML(advisor.id)}" title="Eliminar asesor">Eliminar</button></div></article>`;}).join("")||`<div class="manager-empty"><span>＋</span><strong>No hay asesores</strong><p>Agrega el primer perfil para habilitar el formulario.</p></div>`;
   $("invitationCodeList").innerHTML=orderedCodes.map((code)=>`<article class="manager-row code-row${code.active?"":" is-inactive"}"><span class="manager-avatar code-avatar" aria-hidden="true">#</span><div class="manager-info"><div><strong>${escapeHTML(code.label)}</strong><span class="mini-status ${code.active?"is-active":""}">${code.active?"Activo":"Inactivo"}</span></div><small>Código protegido · termina en ${escapeHTML(code.lastFour||"••••")}</small></div><div class="manager-actions"><button type="button" data-edit-invitation="${escapeHTML(code.id)}" title="Editar código">Editar</button><button class="delete" type="button" data-delete-invitation="${escapeHTML(code.id)}" title="Eliminar código">Eliminar</button></div></article>`).join("")||`<div class="manager-empty"><span>#</span><strong>Aún no hay códigos</strong><p>Crea uno para autorizar el acceso de reclutadores.</p></div>`;
   $("invitationCodeReveal").hidden=!latestInvitationCodeReveal;if(latestInvitationCodeReveal)setText("revealedInvitationCode",latestInvitationCodeReveal);
 }
@@ -1756,6 +1820,7 @@ function attachEvents() {
     const edit=event.target.closest("[data-edit-question]");if(edit)openQuestionEditor(edit.dataset.editQuestion);
     const move=event.target.closest("[data-move-question]");if(move)moveQuestion(move.dataset.questionId,move.dataset.moveQuestion);
     const removeQuestion=event.target.closest("[data-delete-question]");if(removeQuestion)deleteQuestion(removeQuestion.dataset.deleteQuestion);
+    const link=event.target.closest("[data-link-advisor]");if(link)showAdvisorLink(findAdvisorProfile(link.dataset.linkAdvisor));
     const editAdvisor=event.target.closest("[data-edit-advisor]");if(editAdvisor)openAdvisorEditor(editAdvisor.dataset.editAdvisor);
     const removeAdvisor=event.target.closest("[data-delete-advisor]");if(removeAdvisor)deleteAdvisor(removeAdvisor.dataset.deleteAdvisor);
     const editInvitation=event.target.closest("[data-edit-invitation]");if(editInvitation)openInvitationCodeEditor(editInvitation.dataset.editInvitation);
@@ -1786,7 +1851,15 @@ function attachPhotoEvents() {
 
 async function init() {
   if(LINKED_RECORD_ID){welcomeDismissed=true;$("welcomeView").hidden=true;$("formView").hidden=false;}
-  pendingRecruiterContext=recruiterContextFromUrl();recruiterContext=null;currentDeliveryContact=null;recruiterSetupMode=false;
+  pendingRecruiterContext=referralParams.length?null:recruiterContextFromUrl();recruiterContext=null;currentDeliveryContact=null;recruiterSetupMode=false;
+  $("copyAdvisorUrl").onclick=async()=>{
+    try{await copyText($("advisorUrl").value);showToast("Enlace copiado.");}
+    catch{$("advisorUrl").select();showToast("Copia el enlace seleccionado.");}
+  };
+  $("shareAdvisorUrl").onclick=async()=>{
+    try{await navigator.share({title:"Preinscripción",url:$("advisorUrl").value});}
+    catch(error){if(error.name!=="AbortError")$("copyAdvisorUrl").click();}
+  };
   renderAllQuestions();applyContent();renderRecruiterContextBanner();renderSavedCredentialPanel();drawPhotoPlaceholder();attachEvents();attachPhotoEvents();showStep(1,false);showConnection("Conectando con el sistema de inscripciones…");await initializeBackend();renderSavedCredentialPanel();await loadCredentialLogo();
   if(LINKED_RECORD_ID)await openAdminAccess();else await showDemoCredential();
 }
